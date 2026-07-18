@@ -1,0 +1,283 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────
+
+enum Role {
+  CUSTOMER
+  STAFF
+  OWNER
+  SUPER_ADMIN
+}
+
+enum Availability {
+  IN_STOCK
+  LOW_STOCK
+  OUT_OF_STOCK
+}
+
+enum OrderStatus {
+  NEW
+  CONFIRMED
+  PACKING
+  READY
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum LedgerReason {
+  PURCHASE
+  ORDER_DELIVERED
+  ADJUSTMENT
+  ORDER_CANCELLED_RESTOCK
+}
+
+enum PushPlatform {
+  IOS
+  ANDROID
+}
+
+// ─────────────────────────────────────────────
+// Core
+// ─────────────────────────────────────────────
+
+model User {
+  id            String   @id @default(uuid())
+  phone         String   @unique
+  name          String?
+  role          Role     @default(CUSTOMER)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  addresses     Address[]
+  orders        Order[]
+  pushTokens    PushToken[]
+  shoppingLists ShoppingList[]
+  otpCodes      OtpCode[]
+  auditLogs     AuditLog[]
+
+  @@index([role])
+}
+
+model OtpCode {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String
+  expiresAt DateTime
+  consumed  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, consumed])
+}
+
+model Address {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName  String
+  phone     String
+  address   String
+  landmark  String?
+  lat       Float?
+  lng       Float?
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  orders    Order[]
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// Catalog
+// ─────────────────────────────────────────────
+
+model Category {
+  id        String    @id @default(uuid())
+  name      String
+  imageUrl  String?
+  sortOrder Int       @default(0)
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  products  Product[]
+
+  @@index([sortOrder])
+}
+
+model Product {
+  id           String       @id @default(uuid())
+  categoryId   String
+  category     Category     @relation(fields: [categoryId], references: [id])
+  name         String
+  description  String?
+  imageUrl     String?
+  unit         String // carton, sachet, bottle, bag, etc.
+  price        Decimal      @db.Decimal(12, 2)
+  stock        Int          @default(0) // cached/computed from InventoryLedger
+  lowStockAt   Int          @default(5)
+  availability Availability @default(IN_STOCK)
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  orderItems       OrderItem[]
+  ledgerEntries     InventoryLedger[]
+  purchases         Purchase[]
+  shoppingListItems ShoppingListItem[]
+
+  @@index([categoryId])
+  @@index([availability])
+}
+
+model InventoryLedger {
+  id        String       @id @default(uuid())
+  productId String
+  product   Product      @relation(fields: [productId], references: [id])
+  change    Int // positive = stock in, negative = stock out
+  reason    LedgerReason
+  refId     String? // orderId or purchaseId, depending on reason
+  note      String?
+  createdAt DateTime     @default(now())
+
+  @@index([productId])
+  @@index([reason])
+}
+
+// ─────────────────────────────────────────────
+// Shopping lists
+// ─────────────────────────────────────────────
+
+model ShoppingList {
+  id        String             @id @default(uuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  items     ShoppingListItem[]
+
+  @@index([userId])
+}
+
+model ShoppingListItem {
+  id        String       @id @default(uuid())
+  listId    String
+  list      ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product      @relation(fields: [productId], references: [id])
+  quantity  Int          @default(1)
+
+  @@index([listId])
+  @@unique([listId, productId])
+}
+
+// ─────────────────────────────────────────────
+// Orders
+// ─────────────────────────────────────────────
+
+model Order {
+  id            String      @id @default(uuid())
+  orderNumber   String      @unique
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  addressId     String
+  address       Address     @relation(fields: [addressId], references: [id])
+  status        OrderStatus @default(NEW)
+  total         Decimal     @db.Decimal(12, 2)
+  notes         String?
+  scheduledFor  DateTime? // pre-order support
+  cancelReason  String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  items         OrderItem[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model OrderItem {
+  id        String  @id @default(uuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int
+  unitPrice Decimal @db.Decimal(12, 2)
+
+  @@index([orderId])
+}
+
+// ─────────────────────────────────────────────
+// Suppliers & purchases
+// ─────────────────────────────────────────────
+
+model Supplier {
+  id        String     @id @default(uuid())
+  name      String
+  phone     String?
+  createdAt DateTime   @default(now())
+
+  purchases Purchase[]
+}
+
+model Purchase {
+  id         String   @id @default(uuid())
+  supplierId String
+  supplier   Supplier @relation(fields: [supplierId], references: [id])
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id])
+  quantity   Int
+  cost       Decimal  @db.Decimal(12, 2)
+  date       DateTime @default(now())
+
+  @@index([supplierId])
+  @@index([productId])
+}
+
+// ─────────────────────────────────────────────
+// Notifications
+// ─────────────────────────────────────────────
+
+model PushToken {
+  id        String       @id @default(uuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String       @unique
+  platform  PushPlatform
+  createdAt DateTime     @default(now())
+
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// Audit
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+}
