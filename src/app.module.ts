@@ -26,9 +26,7 @@ import { RolesGuard } from './common/guards/roles.guard';
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
     BullModule.forRoot({
       connection: {
-        host: process.env.REDIS_HOST ?? 'localhost',
-        port: Number(process.env.REDIS_PORT ?? 6379),
-        password: process.env.REDIS_PASSWORD || undefined,
+        url: process.env.REDIS_URL ?? 'redis://localhost:6379',
       },
     }),
     PrismaModule,

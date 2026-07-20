@@ -4,10 +4,10 @@ const prisma = new PrismaClient();
 
 async function main() {
   const superAdmin = await prisma.user.upsert({
-    where: { phone: '+2348000000000' },
+    where: { phone: '+2348058509717' },
     update: {},
     create: {
-      phone: '+2348000000000',
+      phone: '+2348058509717',
       name: 'Super Admin',
       role: Role.SUPER_ADMIN,
     },
